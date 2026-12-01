@@ -35,6 +35,7 @@ from src.trading import external_calls as xcalls
 from src.trading import spikes as spikes_mod
 from src.trading import wings
 from src.trading import buy_ideas
+from src.trading import weekly
 from src.trading.indicators import atr
 from src.trading.domain import HistoryKind
 from src.trading.scanner import ScanResult, report_strategies, uncovered_lots
@@ -449,6 +450,7 @@ async def _cycle(
             _opportunities_digest(journal, config, notifier)
         if jobs is not None and sched.EOD in jobs:
             _daily_report(journal, snap, budget, margin, positions, notifier)
+            _weekly_report(journal, config, notifier)
     except BrokerError as exc:
         log.warning("no positions: %s", exc)
     return reconcile_state, last_reconcile
@@ -674,6 +676,29 @@ def _expiry_sweep(positions, journal, notifier) -> None:
         f"Expiring today: {len(expiring)}",
         "\n".join(lines),
     )
+
+
+def _weekly_report(journal, config, notifier, today=None) -> Optional[dict]:
+    """After the week's last session: income vs goal, margin, wings, timing."""
+    today = today or utcnow().astimezone(sched.ET).date()
+    if not weekly.last_session_of_week(today, MarketCalendar()):
+        return None
+    if any(
+        r.data.get("date") == today.isoformat()
+        for r in journal.read("job_runs", key="weekly")
+    ):
+        return None
+    goal = config.income_goal_monthly if config is not None else 0.0
+    report = weekly.build(journal, today, goal)
+    journal.append("job_runs", {"job": "weekly", **report}, key="weekly")
+    _alert(
+        notifier,
+        "report",
+        f"weekly:{today}",
+        f"Weekly report, week of {report['week_of']}",
+        weekly.message(report),
+    )
+    return report
 
 
 def _daily_report(journal, snap, budget, margin, positions, notifier) -> dict:
