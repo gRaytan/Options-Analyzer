@@ -55,6 +55,16 @@ into spreads, no buy-backs unless in an emergency), rolls before assignment
 a sharp move or a VIX jump), and the reports (daily, weekly, every fill).
 
 ## 1. Server
+
+**Quickest (AWS Lightsail, $12/month):** create a Linux/Unix instance, OS only
+**Ubuntu 24.04**, region **Virginia (us-east-1)**, the **2 GB** plan. Under
+"Add launch script", paste the contents of `deploy/server-setup.sh`: it installs
+Docker, adds swap, downloads and builds the bot. After about 10 minutes
+`/home/ubuntu/SETUP_DONE` exists; continue at step 2 (the repository is already
+in `~/Options-Analyzer`, the env files already copied). In the instance's
+Networking tab, remove the HTTP (80) rule: only SSH (22) is needed.
+
+Any other provider:
 - Small Linux VM (2 vCPU, 4 GB RAM), ideally in US-East, close to IB.
 - Install Docker and the Compose plugin.
 - Install **Tailscale** (or another VPN) so you can reach the web UI privately.
