@@ -17,12 +17,14 @@
     "cushion_restore": 0.10, "cushion_min_new_trade": 0.35,
     "auto": false
   },
-  "entry": {"cc_all_holdings": true},
+  "entry": {"cc_all_holdings": true,
+            "min_vol_edge": 1.0, "ivr_min_index": 15, "ivr_min_stock": 20},
+  "guard": {"put_roll_delta": 0.50, "call_roll_delta": 0.55},
   "income_goal_monthly": 5000,
   "watchlist": {
-    "SPY":  {"strategies": ["covered_call"], "cc_max_coverage": 0.5, "beta": 1.0},
-    "QQQ":  {"strategies": ["covered_call"], "cc_max_coverage": 0.5, "beta": 1.2},
-    "QQQM": {"strategies": ["covered_call"], "cc_max_coverage": 0.5, "beta": 1.2,
+    "SPY":  {"strategies": ["covered_call"], "cc_max_coverage": 0.8, "beta": 1.0},
+    "QQQ":  {"strategies": ["covered_call"], "cc_max_coverage": 0.8, "beta": 1.2},
+    "QQQM": {"strategies": ["covered_call"], "cc_max_coverage": 0.8, "beta": 1.2,
              "cc_delta": [0.06, 0.10], "call_roll_delta": 0.30,
              "min_oi": 50, "max_spread_pct": 0.20,
              "fair_value_proxy": "QQQ", "order_step_s": 300},

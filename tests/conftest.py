@@ -19,16 +19,29 @@ def _real_clock_after_each_test():
 
 @pytest.fixture(autouse=True)
 def _default_margin_floor(monkeypatch):
-    """Engine tests use the default margin floors, not the account's profile
-    in data/config/trading.json (which can be tuned to the account's state)."""
+    """Engine tests use the default margin floors, guard and entry filters,
+    not the account's tuning in data/config/trading.json."""
     from src.trading import config as cfg
     from src.trading import run
 
     real = cfg.load_trading_config
+    defaults = cfg.EntryConfig()
 
     def load(*a, **k):
-        return real(*a, **k).model_copy(
-            update={"margin_floor": cfg.MarginFloorConfig()}
+        c = real(*a, **k)
+        entry = c.entry.model_copy(
+            update={
+                "min_vol_edge": defaults.min_vol_edge,
+                "ivr_min_index": defaults.ivr_min_index,
+                "ivr_min_stock": defaults.ivr_min_stock,
+            }
+        )
+        return c.model_copy(
+            update={
+                "margin_floor": cfg.MarginFloorConfig(),
+                "guard": cfg.GuardConfig(),
+                "entry": entry,
+            }
         )
 
     monkeypatch.setattr(run, "load_trading_config", load)
