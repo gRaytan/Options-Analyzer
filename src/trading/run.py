@@ -908,9 +908,17 @@ async def _act(
             )
             return
         if plan.closes:
+            winged = wings.wing_pairs(positions, journal)
+
+            async def submit_with_wings(intent, emergency=False):
+                # A winged short closes with its wing: nothing left orphaned.
+                return await executor.submit(
+                    spreads.as_spread_close(intent, winged), emergency=emergency
+                )
+
             result = await margin_restoration.restore(
                 plan,
-                executor.submit,
+                submit_with_wings,
                 emergency=reading.state.value == "emergency",
                 today=today,
             )
@@ -1867,6 +1875,7 @@ async def _plan_rolls(
     book = rolls.ChainBook(journal)
     by_key = {p.contract.key: p for p in shorts}
     pairs = spreads.pair_spreads(positions, set(expected_from_journal(journal)))
+    winged = wings.wing_pairs(positions, journal)
     plans = {}
     for sig in signals:
         if sig.key in plans or len(plans) >= MAX_ROLL_PLANS_PER_CYCLE:
@@ -1889,9 +1898,47 @@ async def _plan_rolls(
         except (BrokerError, ValueError) as exc:
             plans[sig.key] = f"could not plan ({exc})"
             continue
+        if sig.key in winged:
+            plan = await _keep_wing(adapter, plan, winged[sig.key])
         plans[sig.key] = f"{plan.action}: {plan.reason}"
         _last_roll_plans[sig.key] = plan
     return plans
+
+
+async def _keep_wing(adapter, plan, wing):
+    """A short put with a wing rolls (or closes) together with it."""
+    if plan.action != "roll":
+        plan.intent = spreads.as_spread_close(
+            plan.intent, {plan.intent.legs[0].contract.key: wing}
+        )
+        plan.reason += " (with its wing)"
+        return plan
+    old_short = plan.intent.legs[0].contract
+    new_short = plan.intent.legs[1].contract
+    new_long, quotes = None, {}
+    try:
+        chains = await adapter.option_chain(new_short.underlying)
+        strikes = sorted(
+            {k for ch in chains if new_short.expiry in ch.expiries for k in ch.strikes}
+        )
+        new_long = wings.new_wing(old_short, wing.contract, new_short, strikes)
+        wanted = [wing.contract] + ([new_long] if new_long is not None else [])
+        quotes = {q.contract.key: q for q in await adapter.quotes(wanted)}
+    except BrokerError as exc:
+        log.warning("wing roll: quotes unavailable (%s)", exc)
+    plan.intent = wings.roll_with_wing(
+        plan.intent,
+        wing,
+        new_long,
+        quotes.get(wing.contract.key),
+        quotes.get(new_long.key) if new_long is not None else None,
+    )
+    plan.reason += (
+        " (wing sold: no quote for a new one)"
+        if plan.intent.details.get("wing_dropped")
+        else f" (wing moved to {new_long.key})"
+    )
+    return plan
 
 
 _last_roll_plans: dict = {}  # key -> RollPlan from this cycle (executed by _act)
