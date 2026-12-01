@@ -64,6 +64,10 @@ Docker, adds swap, downloads and builds the bot. After about 10 minutes
 in `~/Options-Analyzer`, the env files already copied). In the instance's
 Networking tab, remove the HTTP (80) rule: only SSH (22) is needed.
 
+**Cheaper (Hetzner CX23, about €6/month, Germany, when available):** Ubuntu
+24.04, and paste the same script under "Cloud config" / user data, or run it
+as root after logging in (it then installs into `/root/Options-Analyzer`).
+
 Any other provider:
 - Small Linux VM (2 vCPU, 4 GB RAM), ideally in US-East, close to IB.
 - Install Docker and the Compose plugin.
