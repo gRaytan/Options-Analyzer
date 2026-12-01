@@ -216,3 +216,14 @@ def test_set_clock():
     finally:
         set_clock(None)
     assert utcnow() != NOW
+
+
+def test_synthetic_market_quotes_stocks_at_the_close():
+    """The collar hedge quotes the shares: that used to crash (halt) a backtest."""
+    h = make_history()
+    day = h.days("SPY")[300]
+    m = SyntheticMarket(h)
+    q = m.quote(StockContract("SPY"), day)
+    close = m.price("SPY", day)
+    assert q.last == close and q.bid < close < q.ask and q.ask - q.bid < 0.02
+    assert m.quote(StockContract("NOPE"), day) is None
