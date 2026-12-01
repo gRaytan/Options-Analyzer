@@ -145,3 +145,55 @@ def test_put_caps_block_only_increases():
     assert not names & {"short_put_notional", "index_put_notional", "expiry_ladder"}
     put = {x.name for x in gate_decision(intent(xsp_put()), c, CONFIG).failures}
     assert {"short_put_notional", "index_put_notional", "expiry_ladder"} <= put
+
+
+def roll(qty=10, new_strike=590, new_expiry=None):
+    from tests.trading.test_limits import JAN
+
+    from src.trading.domain import Action, IntentKind, OrderLeg, TradeIntent
+    from tests.trading.test_limits import NOW
+
+    return TradeIntent(
+        "r",
+        "assignment_guard",
+        IntentKind.ROLL,
+        (
+            OrderLeg(xsp_put(), Action.BUY, qty),
+            OrderLeg(xsp_put(new_strike, new_expiry or JAN), Action.SELL, qty),
+        ),
+        "DELTA",
+        NOW,
+    )
+
+
+def test_roll_passes_stress_when_no_worse_than_now():
+    """The account fails the crash test; a roll to a lower strike still goes
+    (a blocked roll would mean a buy-back at a loss), a bigger one doesn't."""
+    from datetime import date
+
+    from src.trading.domain import AccountSnapshot
+    from src.trading.risk.stress import stress_checks
+    from tests.trading.test_limits import JAN, NOW, quote
+
+    acct = AccountSnapshot("DU1", NOW, 400_000, 48_000, 300_000, 352_000, 40_000)
+    held = HOLDINGS + [Position(xsp_put(), -30, 3.0)]
+    quotes = {**QUOTES, xsp_put(560, JAN).key: quote(xsp_put(560, JAN), -0.08, 660)}
+    ex = exposures_from(held, quotes)
+    today = date(2026, 11, 23)
+    ok = stress_checks(roll(30, 560), ex, quotes, acct, CONFIG, today)
+    assert ok.approved, ok.summary()
+    bigger = stress_checks(roll(30, 560), ex[:2], quotes, acct, CONFIG, today)
+    # Without the held puts in "now", the same trade is new risk: it fails.
+    assert not bigger.approved
+
+
+def test_roll_passes_the_put_caps_when_notional_doesnt_grow():
+    from tests.trading.test_limits import JAN
+
+    over = HOLDINGS + [Position(xsp_put(), -30, 3.0)]  # far over the caps
+    c = ctx(over, el_after=450_000)
+    same = {x.name for x in gate_decision(roll(30, 590, JAN), c, CONFIG).failures}
+    assert not same & {"short_put_notional", "index_put_notional", "expiry_ladder"}
+    assert not same & {"per_name", "per_sector"}
+    grow = {x.name for x in gate_decision(roll(30, 620, JAN), c, CONFIG).failures}
+    assert "expiry_ladder" in grow  # higher strike: more notional, still blocked
