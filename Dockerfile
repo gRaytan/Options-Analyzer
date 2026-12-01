@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src ./src
 COPY templates ./templates
 COPY run.py .
+COPY scripts ./scripts
 COPY data/config ./data/config
 
 # Run as an unprivileged user; data/ is mounted as a volume.
