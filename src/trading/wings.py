@@ -151,3 +151,84 @@ def intents(wings: Sequence[Wing], now: datetime) -> List[TradeIntent]:
 def put_contract(short: OptionContract, strike: float) -> OptionContract:
     """A put like ``short`` (same root, expiry, class) at another strike."""
     return replace(short, strike=float(strike))
+
+
+# -- managing winged spreads ------------------------------------------------------
+
+
+def wing_longs(journal) -> set:
+    """Keys of the long puts the bot bought as wings (from its own intents)."""
+    out = set()
+    for r in journal.read("intents"):
+        i = r.data
+        if getattr(i, "trigger", "") == "MARGIN_WING":
+            out.update(leg.contract.key for leg in i.legs if leg.action is Action.BUY)
+    return out
+
+
+def wing_pairs(positions: Sequence[Position], journal) -> Dict[str, Position]:
+    """short-put key -> its wing (a long put the bot bought under it).
+
+    Any short put can have a wing (most are the owner's older positions); only
+    longs the bot bought as wings are paired, never the owner's own puts.
+    """
+    from src.trading.spreads import (  # pylint: disable=import-outside-toplevel
+        pair_spreads,
+    )
+
+    mine = wing_longs(journal)
+    if not mine:
+        return {}
+    pool = [
+        p
+        for p in positions
+        if isinstance(p.contract, OptionContract)
+        and (p.quantity < 0 or p.contract.key in mine)
+    ]
+    return pair_spreads(pool)
+
+
+def new_wing(
+    old_short: OptionContract,
+    wing: OptionContract,
+    new_short: OptionContract,
+    strikes: Sequence[float],
+) -> Optional[OptionContract]:
+    """The wing for the rolled short: same width below it, at a listed strike."""
+    target = new_short.strike - (old_short.strike - wing.strike)
+    below = [k for k in strikes if k <= target + 1e-9]
+    if not below:
+        return None
+    return replace(new_short, strike=float(max(below)))
+
+
+def roll_with_wing(
+    intent: TradeIntent,
+    wing: Position,
+    new_long: Optional[OptionContract],
+    old_wing_quote: Optional[Quote],
+    new_wing_quote: Optional[Quote],
+) -> TradeIntent:
+    """Widen a short-put roll (buy old, sell new) so the wing moves with it.
+
+    With the new wing quoted: one 4-leg combo (also sell the old wing, buy
+    the new one), so the rolled short is never naked. Its worst price allows
+    the wing's cost difference on top of the roll's minimum credit. Without
+    a quote for the new wing, the old wing is sold in the same combo (nothing
+    left orphaned) and ``details["wing_dropped"]`` says so.
+    """
+    qty = intent.legs[0].quantity
+    legs = list(intent.legs) + [OrderLeg(wing.contract, Action.SELL, qty)]
+    details = {**intent.details, "wing_old": wing.contract.key}
+    worst = details.get("worst_price")
+    old_bid = (old_wing_quote.bid or 0.0) if old_wing_quote else 0.0
+    if new_long is not None and new_wing_quote is not None and new_wing_quote.ask:
+        legs.append(OrderLeg(new_long, Action.BUY, qty))
+        details["wing_new"] = new_long.key
+        if worst is not None:
+            details["worst_price"] = worst + max(0.0, new_wing_quote.ask - old_bid)
+    else:
+        details["wing_dropped"] = True
+        if worst is not None:
+            details["worst_price"] = worst - old_bid  # selling the wing adds credit
+    return replace(intent, legs=tuple(legs), details=details)
