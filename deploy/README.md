@@ -4,6 +4,56 @@ Runs IB Gateway, the trading engine and the web UI with Docker Compose on an
 always-on machine (spec §15). For a first test on your own computer, the
 simpler setup in `docs/IB_CONNECTION_GUIDE.md` is enough.
 
+## Go-live checklist
+
+Work down the list; each stage runs at least the time shown before the next.
+
+**Before the server**
+- [ ] IB market data on the **live** account (the paper account shares it):
+      US options (**OPRA**), US equities streaming, and **CBOE indexes** (live
+      VIX, SPX/XSP: the spike watch and the VIX regime need them). Without
+      option data the scanner finds nothing.
+- [ ] IB paper login (Client Portal > Settings > Paper Trading Account).
+- [ ] Slack app (section "Slack" below): `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`,
+      `SLACK_CHANNEL`, `SLACK_APPROVER_IDS`.
+- [ ] Optional: Telegram or email alerts (section "Alerts").
+- [ ] Backup alarm in IB Client Portal: Excess Liquidity below your floor,
+      sent to your phone (works even if the server is down).
+
+**Stage 1: paper (1-2 weeks)**: `"mode": "paper"`, paper login, `READ_ONLY_API: "no"`.
+- [ ] `python scripts/ib_check.py --account DU...` passes: connection,
+      account values, margin what-if, option chains with Greeks.
+- [ ] Logs show `NLV $... EL $... cushion ...%` every minute; Slack gets the
+      10:00 opportunities digest and the 16:15 daily report.
+- [ ] Orders fill or step down and cancel; each one is reported (filled /
+      unfilled); a restart mid-order doesn't duplicate it.
+- [ ] An approval request reaches Slack and the button works.
+- [ ] Stop the engine for 5 minutes in market hours: the watchdog alerts.
+- [ ] The weekly IB re-login (2FA on your phone) is approved and the bot reconnects.
+
+**Stage 2: shadow on the live account (1 week)**: live login, `"mode": "shadow"`.
+- [ ] The bot reads the real account and logs what it would do; nothing is sent.
+- [ ] Compare its proposals (Opportunities, Premium timing, the digest) with
+      what you would have done.
+- [ ] If you hold shares at another broker: `data/config/external_holdings.json`
+      (git-ignored) and the "Other broker" page show the calls to sell.
+
+**Stage 3: approve (2+ weeks)**: `"mode": "approve"`, `"live_trading_enabled": true`
+in `trading.json` **and** `TRADING_ALLOW_LIVE=yes` in `.env` (both keys).
+- [ ] Every opening asks in Slack; rolls at 1 day to expiry and margin
+      restoration (wings, emergency closes) go out on their own.
+
+**Stage 4: auto**: `"mode": "auto"`.
+- [ ] `auto_open_strategies: ["covered_call"]`: covered calls go out on their
+      own; puts and spreads still ask. Add more only once the weekly reports
+      and Premium timing hit rates look right.
+
+**What the bot does on its own** (in every sending mode, through the risk gate):
+margin restoration below the floor (wings: protective puts that turn naked puts
+into spreads, no buy-backs unless in an emergency), rolls before assignment
+(winged spreads roll as one 4-leg combo), the spike watch (an immediate scan on
+a sharp move or a VIX jump), and the reports (daily, weekly, every fill).
+
 ## 1. Server
 - Small Linux VM (2 vCPU, 4 GB RAM), ideally in US-East, close to IB.
 - Install Docker and the Compose plugin.
