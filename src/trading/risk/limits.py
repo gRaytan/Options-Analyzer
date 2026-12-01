@@ -40,6 +40,7 @@ from src.trading.domain import (
     AccountSnapshot,
     Action,
     Contract,
+    IntentKind,
     MarginImpact,
     OptionContract,
     Position,
@@ -375,6 +376,9 @@ def check_limits(
     netted_before = net_put_notional(ctx.exposures)
     put_total = sum(n for _, n in netted)
     put_before = sum(n for _, n in netted_before)
+    # A roll moves notional from one expiry to another: it passes the expiry
+    # ladder when it doesn't raise the total (a blocked roll means a buy-back).
+    roll_ok = intent.kind is IntentKind.ROLL and put_total <= put_before + EPS
     put_cap = risk.short_put_notional_max * nlv
     checks.append(
         CheckResult(
@@ -412,7 +416,7 @@ def check_limits(
     checks.append(
         CheckResult(
             "expiry_ladder",
-            not over,
+            not over or roll_ok,
             f"largest expiry {worst[0]}: ${worst[1]:,.0f} (cap ${ladder_cap:,.0f})",
         )
     )
@@ -438,6 +442,11 @@ def check_limits(
         checks.append(
             CheckResult("per_sector", True, "owner-approved rebuild of holdings")
         )
+    elif roll_ok:
+        # A roll that adds no put notional replaces a held position; its crash
+        # risk is checked against now (stress checks).
+        checks.append(CheckResult("per_name", True, "roll: no new put notional"))
+        checks.append(CheckResult("per_sector", True, "roll: no new put notional"))
     else:
         checks.extend(_concentration_checks(ctx, after, risk, nlv))
 

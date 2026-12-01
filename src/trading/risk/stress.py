@@ -35,6 +35,7 @@ from py_vollib.black_scholes import black_scholes
 from src.trading.config import TradingConfig
 from src.trading.domain import (
     AccountSnapshot,
+    IntentKind,
     OptionContract,
     Quote,
     Right,
@@ -251,25 +252,43 @@ def stress_checks(
     risk, floor = config.risk, config.margin_floor
     mm = risk.stress_margin_multiplier
     checks: List[CheckResult] = []
+    # A roll replaces a position the account already holds: it passes when it
+    # leaves the account no worse than now, even if the account (still) fails
+    # a test. Otherwise a blocked roll ends in a buy-back at a loss, the one
+    # thing a roll is there to avoid.
+    rolling = intent is not None and intent.kind is IntentKind.ROLL
+    now_model = (
+        StressModel(list(exposures), quotes, account, today, betas) if rolling else None
+    )
 
     budget_scn = Scenario("budget -20% IV+50%", -0.20, 0.50, mm)
     budget = risk.risk_budget_pct_nlv * regime_multiplier * nlv
     loss = -model.run(budget_scn).options_pnl
+    loss_now = -now_model.run(budget_scn).options_pnl if rolling else None
+    no_worse = rolling and loss <= loss_now + 1e-6
     checks.append(
         CheckResult(
             "stress_budget",
-            loss <= budget + 1e-6,
-            f"options loss ${loss:,.0f} in -20%/IV+50% (budget ${budget:,.0f})",
+            loss <= budget + 1e-6 or no_worse,
+            f"options loss ${loss:,.0f} in -20%/IV+50% (budget ${budget:,.0f})"
+            + (f"; roll, now ${loss_now:,.0f}" if rolling else ""),
         )
     )
 
     worst = model.run(crash_scenario(config))
+    el_now = (
+        now_model.run(crash_scenario(config)).excess_liquidity_after
+        if rolling
+        else None
+    )
+    no_worse = rolling and worst.excess_liquidity_after >= el_now - 1e-6
     checks.append(
         CheckResult(
             "stress_el",
-            worst.excess_liquidity_after >= floor.excess_liquidity_min,
+            worst.excess_liquidity_after >= floor.excess_liquidity_min or no_worse,
             f"EL ${worst.excess_liquidity_after:,.0f} in {risk.crash_move:+.0%}/IV+50%/margin x{mm:g} "
-            f"(floor ${floor.excess_liquidity_min:,.0f})",
+            f"(floor ${floor.excess_liquidity_min:,.0f})"
+            + (f"; roll, now ${el_now:,.0f}" if rolling else ""),
         )
     )
 
@@ -281,9 +300,10 @@ def stress_checks(
         if isinstance(e.contract, OptionContract) and e.is_short_put and not e.is_index
     }
     for name in sorted(names):
-        gap = model.run(
-            Scenario(f"{name} gap", -risk.single_name_gap, 0.50, 1.0), only=name
-        )
+        scn = Scenario(f"{name} gap", -risk.single_name_gap, 0.50, 1.0)
+        gap = model.run(scn, only=name)
+        if rolling and gap.options_pnl >= now_model.run(scn, only=name).options_pnl:
+            continue  # the roll doesn't make this name's gap worse
         if -gap.options_pnl > gap_limit:
             gap_problems.append(f"{name}: ${-gap.options_pnl:,.0f}")
     checks.append(
