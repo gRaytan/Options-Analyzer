@@ -245,6 +245,19 @@ class SyntheticMarket:
         day = day or self.day
         if day is None:
             return None
+        if not isinstance(contract, OptionContract):
+            # A stock or index quote (e.g. the collar hedge pricing its calls):
+            # that day's close, as a one-cent market.
+            px = self.price(contract.symbol.upper(), day)
+            if px is None:
+                return None
+            now = utcnow()
+            ts = (
+                now
+                if now.date() == day
+                else datetime.combine(day, time(20, 0), tzinfo=timezone.utc)
+            )
+            return Quote(contract, px - 0.005, px + 0.005, ts, last=px)
         sym = contract.underlying.upper()
         und = self.price(sym, day)
         dte = (contract.expiry - day).days
