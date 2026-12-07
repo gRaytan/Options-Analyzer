@@ -20,6 +20,8 @@ import csv
 import io
 import logging
 import os
+import shutil
+import subprocess
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -97,10 +99,10 @@ def bars_to_csv(bars: List[Bar]) -> str:
 # -- fetching (with a CSV cache) -----------------------------------------------------
 
 
-def _http_get(url: str) -> str:
+def _http_get(url: str, timeout: float = 30) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "options-analyzer"})
     with urllib.request.urlopen(
-        req, timeout=30
+        req, timeout=timeout
     ) as resp:  # noqa: S310 (fixed https URL)
         return resp.read().decode("utf-8")
 
@@ -138,6 +140,72 @@ def save_bars(symbol: str, bars: List[Bar], cache_dir: Optional[Path] = None) ->
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(bars_to_csv(bars))
     return path
+
+
+CBOE_INDEX_URL = (
+    "https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
+)
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+# Free, no-login daily closes. ETFs are derived from their index: SPY ~ SPX / 10,
+# QQQ ~ Nasdaq-100 / 41 (close enough for a strategy test; dividends ignored).
+FREE_SOURCES = {
+    "SPX": ("cboe", "SPX", 1.0),
+    "SPY": ("cboe", "SPX", 10.0),
+    "QQQ": ("fred", "NASDAQ100", 41.0),
+}
+
+
+def parse_two_column_csv(text: str) -> Dict[date, float]:
+    """``date,value`` (CBOE index history or FRED; header row; '.' = missing)."""
+    out: Dict[date, float] = {}
+    for line in text.splitlines()[1:]:
+        parts = line.strip().split(",")
+        if len(parts) < 2 or parts[1].strip() in ("", "."):
+            continue
+        try:
+            out[_parse_day(parts[0])] = float(parts[1])
+        except ValueError:
+            continue
+    return out
+
+
+def _slow_get(url: str) -> str:
+    """The curl program when it's installed (FRED refuses other clients), else urllib."""
+    curl = shutil.which("curl")
+    if curl:
+        done = subprocess.run(
+            [curl, "-fsSL", "--max-time", "120", url],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode == 0:
+            return done.stdout
+        raise OSError(f"curl exit {done.returncode}: {done.stderr.strip()[:200]}")
+    return _http_get(url, timeout=120)
+
+
+def fetch_free(
+    symbol: str, start: date, get: Callable[[str], str] = _slow_get
+) -> List[Bar]:
+    """Daily closes from CBOE / FRED (no login, no IB): bars with open=high=low=close.
+
+    Close-only bars make ATR a close-to-close range, a little lower than the
+    real one. QQQM isn't available this way (use QQQ).
+    """
+    source = FREE_SOURCES.get(symbol.upper())
+    if source is None:
+        return []
+    kind, name, divisor = source
+    url = (CBOE_INDEX_URL if kind == "cboe" else FRED_URL).format(
+        name=name, series=name
+    )
+    series = parse_two_column_csv(get(url))
+    return [
+        Bar(d, v / divisor, v / divisor, v / divisor, v / divisor)
+        for d, v in sorted(series.items())
+        if d >= start
+    ]
 
 
 def fetch_yfinance(symbol: str, start: date) -> List[Bar]:
