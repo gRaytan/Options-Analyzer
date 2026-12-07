@@ -222,3 +222,26 @@ def test_scanner_finds_index_puts_on_a_synthetic_day(tmp_path):
         best.contract.underlying == "XSP"
         and 0.10 <= abs(best.quote.greeks.delta) <= 0.16
     )
+
+
+def test_fetch_free_derives_etfs_from_index_closes():
+    from datetime import date
+
+    from src.trading.backtest import data
+
+    cboe = "DATE,SPX\n01/03/2005,1202.08\n01/04/2005,1188.05\n"
+    fred = "observation_date,NASDAQ100\n2005-01-03,1603.51\n2005-01-04,.\n2005-01-05,1574.40\n"
+    urls = []
+
+    def get(url):
+        urls.append(url)
+        return cboe if "cboe" in url else fred
+
+    spy = data.fetch_free("SPY", date(2005, 1, 1), get)
+    assert [round(b.close, 3) for b in spy] == [120.208, 118.805]
+    assert spy[0].high == spy[0].low == spy[0].close  # closes only
+    qqq = data.fetch_free("QQQ", date(2005, 1, 4), get)
+    assert [b.day.isoformat() for b in qqq] == ["2005-01-05"]  # '.' skipped, start kept
+    assert round(qqq[0].close, 2) == round(1574.40 / 41, 2)
+    assert "SPX_History.csv" in urls[0] and "NASDAQ100" in urls[-1]
+    assert data.fetch_free("QQQM", date(2005, 1, 1), get) == []

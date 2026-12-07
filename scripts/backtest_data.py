@@ -5,7 +5,8 @@ Usage (from the repository root):
 
     # 1. Daily bars, on the computer that runs IB Gateway (read-only):
     python scripts/backtest_data.py fetch --source ib --account DU1234567
-    #    (or --source yfinance where Yahoo isn't blocked; CBOE VIX data is always fetched)
+    #    (or --source free: SPX/SPY from CBOE and QQQ from FRED, closes only, no IB;
+    #     or --source yfinance where Yahoo isn't blocked; CBOE VIX data is always fetched)
 
     # 2. Look at a synthetic chain on any past day:
     python scripts/backtest_data.py chain --symbol XSP --day 2020-03-16
@@ -60,6 +61,13 @@ async def cmd_fetch(args) -> int:
         for sym in args.symbols:
             if args.source == "ib":
                 bars = await data.fetch_ib(adapter, sym, args.years)
+            elif args.source == "free":
+                start = date.today() - timedelta(days=365 * args.years)
+                try:
+                    bars = data.fetch_free(sym, start)
+                except OSError as exc:  # timeout, refused, HTTP error
+                    print(f"{sym}: download failed ({exc}); try again later")
+                    continue
             else:
                 start = date.today() - timedelta(days=365 * args.years)
                 bars = data.fetch_yfinance(sym, start)
@@ -209,7 +217,7 @@ def main() -> int:
         )
 
     f = sub.add_parser("fetch", help="download daily bars and the CBOE vol indices")
-    f.add_argument("--source", choices=["ib", "yfinance"], default="ib")
+    f.add_argument("--source", choices=["ib", "free", "yfinance"], default="ib")
     f.add_argument("--symbols", nargs="+", default=DEFAULT_SYMBOLS)
     f.add_argument("--years", type=int, default=18)
     ib_args(f)
