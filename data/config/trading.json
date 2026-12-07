@@ -4,7 +4,7 @@
   "margin_type": "reg_t",
   "enabled_strategies": {
     "covered_call": {"manage": true, "open": true},
-    "index_put":    {"manage": true, "open": true},
+    "index_put":    {"manage": true, "open": false},
     "stock_put":    {"manage": true, "open": false},
     "put_spread":   {"manage": true, "open": true},
     "tail_hedge":   {"manage": true, "open": true}
